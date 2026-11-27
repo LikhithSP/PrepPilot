@@ -31,6 +31,29 @@ interface GroqMessage {
   content: string;
 }
 
+export type GroqOperation =
+  | 'resume_parse'
+  | 'question_generation'
+  | 'conversational_turn'
+  | 'answer_evaluation'
+  | 'final_report'
+  | 'chat';
+
+export interface GroqCallMetric {
+  operation: GroqOperation;
+  model: string;
+  durationMs: number;
+  timestamp: string;
+}
+
+const GROQ_METRIC_LIMIT = 50;
+const groqMetricsHistory: GroqCallMetric[] = [];
+
+export const getLastGroqMetric = (): GroqCallMetric | null =>
+  groqMetricsHistory.length > 0 ? groqMetricsHistory[groqMetricsHistory.length - 1] : null;
+
+export const getGroqMetricsHistory = (): GroqCallMetric[] => [...groqMetricsHistory];
+
 const GROQ_PRIMARY_MODELS = [
   'openai/gpt-oss-120b',
   'qwen/qwen3.8-27b',
@@ -43,7 +66,8 @@ const GROQ_PRIMARY_MODELS = [
 async function callGroqChat(
   messages: GroqMessage[],
   jsonMode: boolean = false,
-  preferredModel?: string
+  preferredModel?: string,
+  operation: GroqOperation = 'chat'
 ): Promise<string> {
   const apiKey = getGroqApiKey();
   if (!apiKey) {
@@ -57,6 +81,7 @@ async function callGroqChat(
   let lastError: any = null;
 
   for (const model of modelsToTry) {
+    const attemptStart = performance.now();
     try {
       const payload: any = {
         model: model,
@@ -91,7 +116,20 @@ async function callGroqChat(
 
       const data = await response.json();
       const reply = data.choices?.[0]?.message?.content || '';
-      if (reply) return reply;
+      if (reply) {
+        const metric: GroqCallMetric = {
+          operation,
+          model,
+          durationMs: Math.round(performance.now() - attemptStart),
+          timestamp: new Date().toISOString(),
+        };
+        groqMetricsHistory.push(metric);
+        if (groqMetricsHistory.length > GROQ_METRIC_LIMIT) {
+          groqMetricsHistory.shift();
+        }
+        console.info('[PrepPilot][Groq]', metric);
+        return reply;
+      }
     } catch (err: any) {
       console.warn(`Attempt with Groq model ${model} failed:`, err.message);
       lastError = err;
@@ -220,7 +258,9 @@ Return ONLY a JSON object matching this schema:
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Resume Content:\n${resumeText.slice(0, 8000)}` },
       ],
-      true
+      true,
+      undefined,
+      'resume_parse'
     );
 
     try {
@@ -343,7 +383,9 @@ Candidate Projects:
 ${projectsList || 'None specified'}`,
         },
       ],
-      true
+      true,
+      undefined,
+      'question_generation'
     );
 
     try {
@@ -425,7 +467,8 @@ Respond naturally as the human interviewer:`;
         { role: 'user', content: promptMessage },
       ],
       true,
-      'openai/gpt-oss-120b'
+      'openai/gpt-oss-120b',
+      'conversational_turn'
     );
 
     try {
@@ -481,7 +524,9 @@ Return ONLY a JSON object:
           content: `Question: "${question}"\nCandidate Answer: "${answer || 'No answer provided'}"`,
         },
       ],
-      true
+      true,
+      undefined,
+      'answer_evaluation'
     );
 
     try {
@@ -614,7 +659,9 @@ Return ONLY a JSON object matching this schema:
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Interview Transcript (${style} round):\n${transcript}` },
       ],
-      true
+      true,
+      undefined,
+      'final_report'
     );
 
     try {

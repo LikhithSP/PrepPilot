@@ -7,11 +7,13 @@
 
 An ultra-fast, intelligent mock interview and voice assessment platform designed to simulate authentic engineering rounds. It conducts deep resume parsing, hosts interactive voice interviews with real-time speech-to-text, provides hints upon hesitation, and compiles comprehensive hiring committee evaluation dossiers — powered by Groq LPU high-speed inference.
 
+🌐 **Live Deployment**: [https://prep-pilot-flax.vercel.app/](https://prep-pilot-flax.vercel.app/)
+
 ![React](https://img.shields.io/badge/React-19.2-61dafb)
 ![TypeScript](https://img.shields.io/badge/TypeScript-~6.0-blue)
 ![Vite](https://img.shields.io/badge/Vite-8.1-646cff)
 ![Tailwind](https://img.shields.io/badge/Tailwind-v4-38bdf8)
-![Groq](https://img.shields.io/badge/Groq-Llama%203.3%2070B-orange)
+![Groq](https://img.shields.io/badge/Groq-openai%2Fgpt--oss--120b-orange)
 ![Supabase](https://img.shields.io/badge/Supabase-Client-green)
 
 ---
@@ -63,11 +65,31 @@ An ultra-fast, intelligent mock interview and voice assessment platform designed
 | **Frontend Framework** | React 19.2 + TypeScript 6 |
 | **Bundler & Dev Server** | Vite 8 |
 | **Styling & Design System** | Tailwind CSS v4 + Material 3 Tokens |
-| **Inference Engine** | Groq LPU (`llama-3.3-70b-versatile`) |
+| **Inference Engine** | Groq LPU (`openai/gpt-oss-120b` primary, with `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, `groq/compound` fallbacks) |
 | **Voice & Speech** | Web Speech API (`webkitSpeechRecognition` + `speechSynthesis`) |
 | **Database & Cache** | Supabase JS Client + LocalStorage fallback |
 | **Icons** | Lucide React |
 | **PDF Extraction** | Client-side PDF.js worker |
+
+---
+
+## ⏱️ Voice-to-LLM Latency & Hesitation Architecture
+
+PrepPilot includes built-in client-side timing instrumentation (`performance.now()`) across both the Groq inference layer (`src/services/groq.ts`) and the live interview call room (`src/components/MockInterview.tsx`):
+
+- **End-of-Turn & Hesitation Cadence**:
+  - **Pause Completion (`2,400 ms`)**: When `>= 4` words are spoken in conversational mode, a 2.4 s silence timer triggers turn submission (`auto_silence`).
+  - **Hesitation Nudge (`14,000 ms`)**: When `< 4` words have been spoken and the finalized buffer remains empty for 14 s, `triggerGentlePauseEncouragement()` calls Groq with `isCandidateHesitating = true` to deliver reassurance and an optional hint banner.
+- **Per-Turn Latency Breakdown Logged & Displayed**:
+  - `silenceDebounceMs`: Time from last recognized speech event (`onresult`) to turn trigger.
+  - `evalLlmMs`: Round-trip duration of `groqService.evaluateAnswer`.
+  - `turnLlmMs`: Round-trip duration of `groqService.generateConversationalTurn`.
+  - `llmRoundTripMs`: Combined Groq API inference round-trip time for the turn (`evalLlmMs + turnLlmMs`).
+  - `ttsStartDelayMs`: Time from `speechSynthesis.speak()` call to `utterance.onstart`.
+  - `voiceToResponseReadyMs` & `voiceToAudioStartMs`: Total end-to-end latency from last spoken word to AI response ready and TTS playback start (including the 2.4 s silence window).
+- **Observability**:
+  - A live telemetry badge in the interview room header displays the latest `LLM` round-trip and `Voice→AI` end-to-end time (with full breakdown on hover).
+  - Structured events are logged to the browser console (`[PrepPilot][Groq]`, `[PrepPilot][Latency]`, `[PrepPilot][TTS Start]`) and exposed on `window.__PREPPILOT_LATENCY__` for benchmarking in Chrome DevTools.
 
 ---
 

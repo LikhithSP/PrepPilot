@@ -6,7 +6,7 @@ import type {
   ConversationTurn,
 } from '../services/supabase';
 import { db } from '../services/supabase';
-import { groqService } from '../services/groq';
+import { groqService, getLastGroqMetric } from '../services/groq';
 import {
   Mic,
   MicOff,
@@ -21,7 +21,23 @@ import {
   Edit3,
   Lightbulb,
   Hand,
+  Activity,
 } from 'lucide-react';
+
+export interface TurnLatencyMetric {
+  turnType: 'auto_silence' | 'manual_submit' | 'hesitation_timeout' | 'manual_hint';
+  silenceDebounceMs: number | null;
+  evalLlmMs: number | null;
+  dbSaveMs: number | null;
+  turnLlmMs: number | null;
+  llmRoundTripMs: number;
+  postSilenceProcessingMs: number;
+  voiceToResponseReadyMs: number | null;
+  ttsStartDelayMs: number | null;
+  voiceToAudioStartMs: number | null;
+  model: string;
+  timestamp: string;
+}
 
 interface MockInterviewProps {
   interviewId: string;
@@ -58,10 +74,14 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [timeLeftSeconds, setTimeLeftSeconds] = useState(15 * 60);
   const [timerActive, setTimerActive] = useState(false);
+  const [latencyHistory, setLatencyHistory] = useState<TurnLatencyMetric[]>([]);
 
   // Phone Call & Continuous STT Buffer Tracking
   const transcriptBufferRef = useRef<string>('');
   const interimTextRef = useRef<string>('');
+  const lastSpeechAtRef = useRef<number | null>(null);
+  const latencyHistoryRef = useRef<TurnLatencyMetric[]>([]);
+  const pendingTtsMetricRef = useRef<{ index: number; speakCalledAt: number } | null>(null);
 
   // Domain Dictionary & Phonetic Correction Map for Tech Terminology
   const normalizeTechSpeech = (rawText: string): string => {
@@ -142,6 +162,7 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
         }
 
         if (newFinalChunk) {
+          lastSpeechAtRef.current = performance.now();
           const correctedFinal = normalizeTechSpeech(newFinalChunk);
           transcriptBufferRef.current = (transcriptBufferRef.current + ' ' + correctedFinal)
             .replace(/\s+/g, ' ')
@@ -151,6 +172,7 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
         }
 
         if (currentInterim) {
+          lastSpeechAtRef.current = performance.now();
           const correctedInterim = normalizeTechSpeech(currentInterim);
           interimTextRef.current = correctedInterim;
           setInterimText(correctedInterim);
@@ -275,6 +297,16 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
     }
   };
 
+  const recordLatencyMetric = (metric: TurnLatencyMetric): number => {
+    const insertedIndex = latencyHistoryRef.current.length;
+    const next = [...latencyHistoryRef.current, metric];
+    latencyHistoryRef.current = next;
+    (window as any).__PREPPILOT_LATENCY__ = next;
+    setLatencyHistory(next);
+    console.info('[PrepPilot][Latency]', metric);
+    return insertedIndex;
+  };
+
   const resetSilenceTimer = (latestText?: string) => {
     clearSilenceTimer();
     const currentText = (latestText || transcriptBufferRef.current || spokenTranscript).trim();
@@ -290,7 +322,7 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
         // Natural human pause before AI responds (2400ms allows candidate to breathe or collect thoughts)
         turnCompletionTimerRef.current = setTimeout(() => {
           if (!isSpeakingRef.current && !isSubmittingRef.current) {
-            handleSendSpokenResponse(transcriptBufferRef.current || currentText);
+            handleSendSpokenResponse(transcriptBufferRef.current || currentText, 'auto_silence');
           }
         }, 2400);
       } else {
@@ -306,6 +338,9 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
   const triggerGentlePauseEncouragement = async () => {
     if (isSpeaking || isSubmitting) return;
 
+    const start = performance.now();
+    const speechEndAt = lastSpeechAtRef.current;
+
     try {
       const turn = await groqService.generateConversationalTurn(
         conversationTurns,
@@ -315,6 +350,22 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
         interview?.interview_style || 'technical',
         true
       );
+
+      const turnLlmMs = Math.round(performance.now() - start);
+      const metricIndex = recordLatencyMetric({
+        turnType: 'hesitation_timeout',
+        silenceDebounceMs: speechEndAt !== null ? Math.round(start - speechEndAt) : 14000,
+        evalLlmMs: null,
+        dbSaveMs: null,
+        turnLlmMs,
+        llmRoundTripMs: turnLlmMs,
+        postSilenceProcessingMs: turnLlmMs,
+        voiceToResponseReadyMs: speechEndAt !== null ? Math.round(performance.now() - speechEndAt) : null,
+        ttsStartDelayMs: null,
+        voiceToAudioStartMs: null,
+        model: getLastGroqMetric()?.model || 'openai/gpt-oss-120b',
+        timestamp: new Date().toISOString(),
+      });
 
       if (turn.suggestedHint) {
         setActiveHint(turn.suggestedHint);
@@ -328,6 +379,7 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
         timestamp: new Date().toISOString(),
       };
       setConversationTurns((prev) => [...prev, aiTurn]);
+      pendingTtsMetricRef.current = { index: metricIndex, speakCalledAt: performance.now() };
       speakText(turn.spokenResponse);
     } catch {
       // fallback
@@ -336,6 +388,7 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
 
   const requestHint = async () => {
     if (isSubmitting) return;
+    const start = performance.now();
     try {
       const turn = await groqService.generateConversationalTurn(
         conversationTurns,
@@ -346,10 +399,27 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
         true
       );
 
+      const turnLlmMs = Math.round(performance.now() - start);
+      const metricIndex = recordLatencyMetric({
+        turnType: 'manual_hint',
+        silenceDebounceMs: null,
+        evalLlmMs: null,
+        dbSaveMs: null,
+        turnLlmMs,
+        llmRoundTripMs: turnLlmMs,
+        postSilenceProcessingMs: turnLlmMs,
+        voiceToResponseReadyMs: null,
+        ttsStartDelayMs: null,
+        voiceToAudioStartMs: null,
+        model: getLastGroqMetric()?.model || 'openai/gpt-oss-120b',
+        timestamp: new Date().toISOString(),
+      });
+
       const hintText =
         turn.suggestedHint ||
         "Consider discussing the time/space complexity tradeoffs and how you would scale this service.";
       setActiveHint(hintText);
+      pendingTtsMetricRef.current = { index: metricIndex, speakCalledAt: performance.now() };
       speakText(`Here is a quick pointer: ${hintText}`);
     } catch {
       setActiveHint("Consider the time/space complexity tradeoffs and edge cases.");
@@ -405,6 +475,24 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
     utterance.onstart = () => {
       setIsSpeaking(true);
       isSpeakingRef.current = true;
+      const pending = pendingTtsMetricRef.current;
+      if (pending) {
+        const ttsStartDelayMs = Math.round(performance.now() - pending.speakCalledAt);
+        pendingTtsMetricRef.current = null;
+        const next = latencyHistoryRef.current.map((item, idx) => {
+          if (idx !== pending.index) return item;
+          const voiceToAudioStartMs =
+            item.voiceToResponseReadyMs !== null
+              ? item.voiceToResponseReadyMs + ttsStartDelayMs
+              : null;
+          const updated = { ...item, ttsStartDelayMs, voiceToAudioStartMs };
+          console.info('[PrepPilot][TTS Start]', updated);
+          return updated;
+        });
+        latencyHistoryRef.current = next;
+        (window as any).__PREPPILOT_LATENCY__ = next;
+        setLatencyHistory(next);
+      }
     };
 
     utterance.onend = () => {
@@ -477,11 +565,19 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const handleSendSpokenResponse = async (textOverride?: string) => {
+  const handleSendSpokenResponse = async (
+    textOverride?: string,
+    triggerSource: 'auto_silence' | 'manual_submit' = 'manual_submit'
+  ) => {
     const candidateAnswer = (textOverride || spokenTranscript + ' ' + interimText).trim();
     if (!candidateAnswer) {
       return;
     }
+
+    const turnStart = performance.now();
+    const speechEndAt = lastSpeechAtRef.current;
+    lastSpeechAtRef.current = null;
+    const silenceDebounceMs = speechEndAt !== null ? Math.round(turnStart - speechEndAt) : null;
 
     stopListening();
     stopSpeaking();
@@ -503,7 +599,11 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
       const newTurnHistory = [...conversationTurns, candidateTurn];
       setConversationTurns(newTurnHistory);
 
+      let evalLlmMs: number | null = null;
+      let dbSaveMs: number | null = null;
+
       if (activeQuestion) {
+        const evalStart = performance.now();
         const evalResult = await groqService.evaluateAnswer(
           activeQuestion.question_text,
           candidateAnswer,
@@ -511,13 +611,16 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
           interview?.interview_style || 'technical',
           activeQuestion.depth_level || 'medium'
         );
+        evalLlmMs = Math.round(performance.now() - evalStart);
 
+        const dbStart = performance.now();
         await db.updateQuestionAnswer(activeQuestion.id, candidateAnswer, {
           score: evalResult.score,
           strengths: evalResult.strengths,
           weaknesses: evalResult.weaknesses,
           better_answer: evalResult.betterAnswer,
         });
+        dbSaveMs = Math.round(performance.now() - dbStart);
       }
 
       transcriptBufferRef.current = '';
@@ -528,6 +631,7 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
       if (currentIdx + 1 < questions.length) {
         const nextQ = questions[currentIdx + 1];
 
+        const turnGenStart = performance.now();
         const turnResponse = await groqService.generateConversationalTurn(
           newTurnHistory,
           candidateAnswer,
@@ -536,6 +640,27 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
           interview?.interview_style || 'technical',
           false
         );
+        const turnLlmMs = Math.round(performance.now() - turnGenStart);
+        const responseReadyAt = performance.now();
+        const postSilenceProcessingMs = Math.round(responseReadyAt - turnStart);
+        const llmRoundTripMs = (evalLlmMs || 0) + turnLlmMs;
+        const voiceToResponseReadyMs =
+          speechEndAt !== null ? Math.round(responseReadyAt - speechEndAt) : null;
+
+        const metricIndex = recordLatencyMetric({
+          turnType: triggerSource,
+          silenceDebounceMs,
+          evalLlmMs,
+          dbSaveMs,
+          turnLlmMs,
+          llmRoundTripMs,
+          postSilenceProcessingMs,
+          voiceToResponseReadyMs,
+          ttsStartDelayMs: null,
+          voiceToAudioStartMs: null,
+          model: getLastGroqMetric()?.model || 'openai/gpt-oss-120b',
+          timestamp: new Date().toISOString(),
+        });
 
         setCurrentIdx(currentIdx + 1);
 
@@ -548,8 +673,25 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
         };
         setConversationTurns([...newTurnHistory, aiFollowupTurn]);
 
+        pendingTtsMetricRef.current = { index: metricIndex, speakCalledAt: performance.now() };
         speakText(`${turnResponse.spokenResponse} ... ${nextQ.question_text}`);
       } else {
+        const postSilenceProcessingMs = Math.round(performance.now() - turnStart);
+        recordLatencyMetric({
+          turnType: triggerSource,
+          silenceDebounceMs,
+          evalLlmMs,
+          dbSaveMs,
+          turnLlmMs: null,
+          llmRoundTripMs: evalLlmMs || 0,
+          postSilenceProcessingMs,
+          voiceToResponseReadyMs:
+            speechEndAt !== null ? Math.round(performance.now() - speechEndAt) : null,
+          ttsStartDelayMs: null,
+          voiceToAudioStartMs: null,
+          model: getLastGroqMetric()?.model || 'openai/gpt-oss-120b',
+          timestamp: new Date().toISOString(),
+        });
         await handleEndInterview(newTurnHistory);
       }
     } catch (e: any) {
@@ -612,6 +754,14 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
   }
 
   const currentQuestion = questions[currentIdx];
+  const latestLatency =
+    latencyHistory.length > 0 ? latencyHistory[latencyHistory.length - 1] : null;
+  const avgLlmRoundTripMs =
+    latencyHistory.length > 0
+      ? Math.round(
+          latencyHistory.reduce((sum, item) => sum + item.llmRoundTripMs, 0) / latencyHistory.length
+        )
+      : null;
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-4 space-y-3 sm:space-y-4 animate-fade-in font-google">
@@ -633,9 +783,30 @@ export const MockInterview: React.FC<MockInterviewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-theme-secondary font-mono self-end sm:self-auto text-[11px] sm:text-xs">
-          <Clock className="w-3.5 h-3.5 text-google-blue" />
-          <span className="font-medium">{formatTimer(timeLeftSeconds)} Remaining</span>
+        <div className="flex items-center gap-3 text-theme-secondary font-mono self-end sm:self-auto text-[11px] sm:text-xs">
+          {latestLatency && (
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-theme-surface-alt border border-theme text-[11px] text-theme-secondary"
+              title={`Model: ${latestLatency.model} | Eval: ${latestLatency.evalLlmMs ?? '-'}ms | Turn: ${latestLatency.turnLlmMs ?? '-'}ms | Silence window: ${latestLatency.silenceDebounceMs ?? '-'}ms | TTS start: ${latestLatency.ttsStartDelayMs ?? '-'}ms | Avg LLM: ${avgLlmRoundTripMs}ms`}
+            >
+              <Activity className="w-3 h-3 text-google-green" />
+              <span>LLM {latestLatency.llmRoundTripMs}ms</span>
+              {(latestLatency.voiceToAudioStartMs ?? latestLatency.voiceToResponseReadyMs) !== null && (
+                <span className="text-theme-tertiary hidden md:inline">
+                  • Voice→AI{' '}
+                  {(
+                    ((latestLatency.voiceToAudioStartMs ?? latestLatency.voiceToResponseReadyMs) as number) /
+                    1000
+                  ).toFixed(2)}
+                  s
+                </span>
+              )}
+            </span>
+          )}
+          <div className="flex items-center gap-2">
+            <Clock className="w-3.5 h-3.5 text-google-blue" />
+            <span className="font-medium">{formatTimer(timeLeftSeconds)} Remaining</span>
+          </div>
         </div>
       </div>
 
