@@ -51,9 +51,56 @@ export interface Profile {
   created_at: string;
 }
 
-export type InterviewStyle = 'technical' | 'managerial' | 'hr' | 'gd';
+export type InterviewStyle = 'technical' | 'managerial' | 'leadership' | 'hr' | 'gd';
 export type InterviewMode = 'conversational' | 'structured';
 export type DepthLevel = 'low' | 'medium' | 'high';
+
+export interface OACategoryScore {
+  category: string;
+  correct: number;
+  total: number;
+}
+
+export interface OAAssessmentResult {
+  id: string;
+  created_at: string;
+  total_questions: number;
+  correct_count: number;
+  score_percent: number;
+  duration_seconds: number;
+  category_breakdown: OACategoryScore[];
+}
+
+export interface CodingAttemptResult {
+  id: string;
+  created_at: string;
+  problem_id: string;
+  problem_title: string;
+  difficulty: 'Easy' | 'Medium' | 'Hard';
+  language: string;
+  score: number;
+  passed: boolean;
+  time_complexity: string;
+  space_complexity: string;
+  feedback: string;
+}
+
+export interface ProjectQARecord {
+  question: string;
+  answer: string;
+  marks: number;
+  feedback: string;
+  better_answer: string;
+}
+
+export interface ProjectSessionResult {
+  id: string;
+  created_at: string;
+  project_name: string;
+  source_label: string;
+  overall_score: number;
+  qa_items: ProjectQARecord[];
+}
 
 export interface ConversationTurn {
   id: string;
@@ -204,6 +251,60 @@ class LocalStorageDB {
     this.set('interview_questions', questions);
     return questions[index];
   }
+
+  getOAResults(): OAAssessmentResult[] {
+    return this.get('oa_results').sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+  }
+
+  saveOAResult(result: Omit<OAAssessmentResult, 'id' | 'created_at'>): OAAssessmentResult {
+    const entry: OAAssessmentResult = {
+      id: crypto.randomUUID(),
+      created_at: new Date().toISOString(),
+      ...result,
+    };
+    const all = this.get('oa_results');
+    all.push(entry);
+    this.set('oa_results', all);
+    return entry;
+  }
+
+  getCodingResults(): CodingAttemptResult[] {
+    return this.get('coding_results').sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+  }
+
+  saveCodingResult(result: Omit<CodingAttemptResult, 'id' | 'created_at'>): CodingAttemptResult {
+    const entry: CodingAttemptResult = {
+      id: crypto.randomUUID(),
+      created_at: new Date().toISOString(),
+      ...result,
+    };
+    const all = this.get('coding_results');
+    all.push(entry);
+    this.set('coding_results', all);
+    return entry;
+  }
+
+  getProjectSessions(): ProjectSessionResult[] {
+    return this.get('project_sessions').sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+  }
+
+  saveProjectSession(result: Omit<ProjectSessionResult, 'id' | 'created_at'>): ProjectSessionResult {
+    const entry: ProjectSessionResult = {
+      id: crypto.randomUUID(),
+      created_at: new Date().toISOString(),
+      ...result,
+    };
+    const all = this.get('project_sessions');
+    all.push(entry);
+    this.set('project_sessions', all);
+    return entry;
+  }
 }
 
 const localDB = new LocalStorageDB();
@@ -342,4 +443,16 @@ export const db = {
     }
     return localDB.updateQuestionAnswer(questionId, answer, feedback);
   },
+
+  getOAResults: async (): Promise<OAAssessmentResult[]> => localDB.getOAResults(),
+  saveOAResult: async (result: Omit<OAAssessmentResult, 'id' | 'created_at'>): Promise<OAAssessmentResult> =>
+    localDB.saveOAResult(result),
+
+  getCodingResults: async (): Promise<CodingAttemptResult[]> => localDB.getCodingResults(),
+  saveCodingResult: async (result: Omit<CodingAttemptResult, 'id' | 'created_at'>): Promise<CodingAttemptResult> =>
+    localDB.saveCodingResult(result),
+
+  getProjectSessions: async (): Promise<ProjectSessionResult[]> => localDB.getProjectSessions(),
+  saveProjectSession: async (result: Omit<ProjectSessionResult, 'id' | 'created_at'>): Promise<ProjectSessionResult> =>
+    localDB.saveProjectSession(result),
 };

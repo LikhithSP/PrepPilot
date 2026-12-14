@@ -35,8 +35,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in font-google">
-      <div className="google-card w-full max-w-md shadow-xl animate-scale-up overflow-hidden bg-theme-surface">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-transparent animate-fade-in font-google"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="google-card w-full max-w-md shadow-[0_20px_50px_rgba(15,23,42,0.18)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.7)] border border-theme animate-scale-up overflow-hidden bg-theme-surface"
+      >
         {/* PrepPilot Dialog Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-theme bg-theme-surface-alt/50">
           <div className="flex items-center gap-2.5">

@@ -11,6 +11,8 @@ import type {
   RoundCriteriaScore,
   ResumeMistakeItem,
 } from './supabase';
+import { OA_FALLBACK_BANK, type OACategory, type OAMcqQuestion } from '../data/oaFallbackBank';
+import type { CodingDifficulty, CodingLanguage, LeetCodeProblem } from '../data/leetcodeProblems';
 
 export const getGroqApiKey = (): string => {
   const localKey = localStorage.getItem('groq_api_key');
@@ -37,6 +39,11 @@ export type GroqOperation =
   | 'conversational_turn'
   | 'answer_evaluation'
   | 'final_report'
+  | 'oa_generation'
+  | 'coding_problem'
+  | 'coding_evaluation'
+  | 'project_analysis'
+  | 'project_evaluation'
   | 'chat';
 
 export interface GroqCallMetric {
@@ -67,7 +74,8 @@ async function callGroqChat(
   messages: GroqMessage[],
   jsonMode: boolean = false,
   preferredModel?: string,
-  operation: GroqOperation = 'chat'
+  operation: GroqOperation = 'chat',
+  maxTokens: number = 2048
 ): Promise<string> {
   const apiKey = getGroqApiKey();
   if (!apiKey) {
@@ -87,7 +95,7 @@ async function callGroqChat(
         model: model,
         messages: messages,
         temperature: 0.7,
-        max_tokens: 2048,
+        max_tokens: maxTokens,
       };
 
       if (jsonMode) {
@@ -155,6 +163,7 @@ export const groqService = {
   deepParseResume: async (
     resumeText: string
   ): Promise<{
+    candidateName: string;
     skills: string[];
     experienceLevel: string;
     targetRole: string;
@@ -170,6 +179,7 @@ export const groqService = {
 Perform a thorough, deep analysis of the provided resume text.
 
 Scrutinize every line, project, past experience, and skill to extract:
+0. Candidate Full Name ("candidateName"): Extract the candidate's full name from the header of the resume (e.g., "Likhith S P", "Priya Sharma").
 1. Technical and domain skills (distinct technologies, languages, tools, databases).
 2. Candidate Experience Level: strictly "Junior" (0-2y), "Mid-Level" (2-5y), "Senior" (5-8y), or "Lead" (8+y).
 3. Target Role.
@@ -201,6 +211,7 @@ Scrutinize every line, project, past experience, and skill to extract:
 
 Return ONLY a JSON object matching this schema:
 {
+  "candidateName": "Alex Mercer",
   "skills": ["React", "TypeScript", "Node.js", "PostgreSQL", "Docker", "Redis"],
   "experienceLevel": "Junior | Mid-Level | Senior | Lead",
   "targetRole": "Full Stack Engineer",
@@ -266,6 +277,7 @@ Return ONLY a JSON object matching this schema:
     try {
       const parsed = JSON.parse(raw);
       return {
+        candidateName: typeof parsed.candidateName === 'string' ? parsed.candidateName.trim() : '',
         skills: Array.isArray(parsed.skills) ? parsed.skills : [],
         experienceLevel: parsed.experienceLevel || 'Mid-Level',
         targetRole: parsed.targetRole || 'Software Engineer',
@@ -343,6 +355,14 @@ You MUST cover:
 1. Work Experience & Leadership Impact: Deeply review the candidate's actual work experience (${experienceList || 'past teams and companies'}). Inquire how they handled scope creep, missed deadlines, cross-functional conflicts with designers or product managers, and code review mentoring.
 2. Achievements, Recognition & Ownership: Reference candidate achievements (${achievementsList || 'major milestones'}) and ask what drove their success, how they collaborated, and what trade-offs were made.
 3. Project Delivery & System Trade-offs: Pick their projects (${projectsList}) and ask how they balanced delivery speed vs technical debt.
+`;
+    } else if (style === 'leadership') {
+      roundGuidance = `
+LEADERSHIP & OWNERSHIP ROUND SYLLABUS:
+You MUST cover:
+1. Strategic Decision Making & Ownership: How the candidate drives ambiguity to clarity, owns end-to-end engineering outcomes, and makes high-stakes technical/product calls.
+2. Influence Without Authority & Mentoring: Resolving cross-team disagreements, elevating engineering culture, and growing junior peers.
+3. Crisis Management & Post-Mortems: Handling production outages, tight launches, and learning from failures (${experienceList || 'past roles'} / ${projectsList || 'projects'}).
 `;
     } else {
       roundGuidance = `
@@ -620,6 +640,16 @@ Produce 4 specific criteria scores (0-100):
 3. "Technical Trade-offs & Architecture Decision Making": Balancing speed vs technical debt.
 4. "Mentorship & Team Impact": Code reviews, elevating team standards, leadership.
 `;
+    } else if (style === 'leadership') {
+      roundCriteriaInstructions = `
+THIS IS A LEADERSHIP ROUND EVALUATION ONLY:
+Evaluate strictly around ENGINEERING LEADERSHIP, OWNERSHIP, AND INFLUENCE:
+Produce 4 specific criteria scores (0-100):
+1. "Strategic Vision & Ambiguity Navigation": Driving unclear problems to structured execution.
+2. "Ownership & High-Stakes Execution": Accountability under pressure, outage/deadline handling.
+3. "Influence & Stakeholder Alignment": Aligning cross-functional teams without formal authority.
+4. "Coaching & Culture Impact": Elevating peers, blameless post-mortems, engineering bar.
+`;
     } else {
       roundCriteriaInstructions = `
 THIS IS AN HR & CULTURAL ROUND EVALUATION ONLY:
@@ -699,5 +729,376 @@ Return ONLY a JSON object matching this schema:
           `Candidate performed well in this ${style} round. Focus on deepening real-world trade-offs in future sessions.`,
       };
     }
+  },
+
+  /**
+   * Generates a 40-question Online Assessment (OA) across Aptitude (Quant, Logical, Verbal)
+   * and CS Fundamentals (OOPS, DBMS, OS, Computer Networks) in 4 parallel batches.
+   */
+  generateOAMcqs: async (): Promise<OAMcqQuestion[]> => {
+    const batchSpecs: { label: string; distribution: string; allowed: OACategory[] }[] = [
+      {
+        label: 'Quant & Logical A',
+        distribution: '6 "Quantitative Aptitude" (percentages, time-work, speed-distance, probability, profit-loss, averages) and 4 "Logical Reasoning" (number series, syllogisms, coding-decoding, direction/blood relations)',
+        allowed: ['Quantitative Aptitude', 'Logical Reasoning'],
+      },
+      {
+        label: 'Verbal & Aptitude B',
+        distribution: '6 "Verbal Ability" (synonyms, antonyms, grammar correction, sentence completion, idioms) and 2 "Logical Reasoning" and 2 "Quantitative Aptitude"',
+        allowed: ['Verbal Ability', 'Logical Reasoning', 'Quantitative Aptitude'],
+      },
+      {
+        label: 'OOPS & DBMS',
+        distribution: '5 "OOPS" (polymorphism, inheritance, SOLID, virtual functions, interfaces vs abstract classes) and 5 "DBMS" (normalization, ACID, B+ tree indexing, SQL joins/HAVING, isolation levels)',
+        allowed: ['OOPS', 'DBMS'],
+      },
+      {
+        label: 'OS & Computer Networks',
+        distribution: '5 "OS" (deadlocks, paging/thrashing, CPU scheduling, semaphores, TLB/virtual memory) and 5 "Computer Networks" (OSI/TCP-IP, TCP 3-way handshake, HTTP status codes, DNS, ARP/subnetting)',
+        allowed: ['OS', 'Computer Networks'],
+      },
+    ];
+
+    const fetchBatch = async (
+      spec: { label: string; distribution: string; allowed: OACategory[] },
+      batchIdx: number
+    ): Promise<OAMcqQuestion[]> => {
+      try {
+        const raw = await callGroqChat(
+          [
+            {
+              role: 'system',
+              content: `You generate accurate, unambiguous software engineering Online Assessment (OA) multiple-choice questions.
+Return ONLY valid JSON:
+{
+  "questions": [
+    {
+      "category": "${spec.allowed.join(' | ')}",
+      "question": "Clear concise question",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctIndex": 0,
+      "explanation": "Brief 1-sentence explanation"
+    }
+  ]
+}`,
+            },
+            {
+              role: 'user',
+              content: `Generate exactly 10 unique multiple-choice questions with distribution: ${spec.distribution}. Each must have exactly 4 options and a valid correctIndex (0-3).`,
+            },
+          ],
+          true,
+          undefined,
+          'oa_generation',
+          4096
+        );
+
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed.questions)) return [];
+
+        return parsed.questions
+          .filter(
+            (q: any) =>
+              q &&
+              typeof q.question === 'string' &&
+              Array.isArray(q.options) &&
+              q.options.length === 4 &&
+              typeof q.correctIndex === 'number' &&
+              q.correctIndex >= 0 &&
+              q.correctIndex <= 3
+          )
+          .slice(0, 10)
+          .map((q: any, idx: number): OAMcqQuestion => {
+            const cat = spec.allowed.includes(q.category) ? q.category : spec.allowed[0];
+            return {
+              id: `oa-ai-${batchIdx}-${idx}-${crypto.randomUUID().slice(0, 6)}`,
+              category: cat,
+              question: q.question.trim(),
+              options: [
+                String(q.options[0]),
+                String(q.options[1]),
+                String(q.options[2]),
+                String(q.options[3]),
+              ],
+              correctIndex: q.correctIndex,
+              explanation: typeof q.explanation === 'string' ? q.explanation : 'Review core concept.',
+            };
+          });
+      } catch (err) {
+        console.warn(`OA batch "${spec.label}" failed, will fill from fallback bank:`, err);
+        return [];
+      }
+    };
+
+    const batchResults = await Promise.all(batchSpecs.map((spec, idx) => fetchBatch(spec, idx)));
+    const combined: OAMcqQuestion[] = [];
+    const seen = new Set<string>();
+
+    for (const batch of batchResults) {
+      for (const q of batch) {
+        const key = q.question.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          combined.push(q);
+        }
+      }
+    }
+
+    for (const fallbackQ of OA_FALLBACK_BANK) {
+      if (combined.length >= 40) break;
+      const key = fallbackQ.question.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push(fallbackQ);
+      }
+    }
+
+    return combined.slice(0, 40);
+  },
+
+  /**
+   * Generates a fresh LeetCode-style coding problem for the chosen difficulty.
+   */
+  generateCodingProblem: async (difficulty: CodingDifficulty): Promise<LeetCodeProblem> => {
+    const raw = await callGroqChat(
+      [
+        {
+          role: 'system',
+          content: `You are an expert DSA problem setter creating authentic LeetCode-style coding problems.
+Return ONLY valid JSON matching this schema:
+{
+  "title": "Problem Title",
+  "tags": ["Array", "Hash Table"],
+  "description": "Clear problem statement with input/output expectations.",
+  "examples": [
+    { "input": "nums = [1,2,3]", "output": "6", "explanation": "Optional brief explanation" }
+  ],
+  "constraints": ["1 <= nums.length <= 10^5"],
+  "functionName": "solve",
+  "starterCode": {
+    "javascript": "function solve(...) {\\n  \\n}",
+    "typescript": "function solve(...): ... {\\n  \\n}",
+    "python": "class Solution:\\n    def solve(self, ...):\\n        pass",
+    "java": "class Solution {\\n    public ... solve(...) {\\n        \\n    }\\n}",
+    "cpp": "class Solution {\\npublic:\\n    ... solve(...) {\\n        \\n    }\\n};"
+  }
+}`,
+        },
+        {
+          role: 'user',
+          content: `Create 1 original or classic ${difficulty}-level LeetCode algorithmic coding problem suitable for a 30-minute technical interview.`,
+        },
+      ],
+      true,
+      undefined,
+      'coding_problem',
+      3072
+    );
+
+    const parsed = JSON.parse(raw);
+    const fn = typeof parsed.functionName === 'string' && parsed.functionName ? parsed.functionName : 'solve';
+    return {
+      id: `ai-${Date.now()}`,
+      leetcodeNumber: Math.floor(100 + Math.random() * 1900),
+      title: parsed.title || `${difficulty} Coding Challenge`,
+      difficulty,
+      tags: Array.isArray(parsed.tags) ? parsed.tags : ['Algorithms'],
+      description: parsed.description || 'Solve the problem efficiently.',
+      examples: Array.isArray(parsed.examples) ? parsed.examples : [],
+      constraints: Array.isArray(parsed.constraints) ? parsed.constraints : [],
+      functionName: fn,
+      starterCode: {
+        javascript: parsed.starterCode?.javascript || `function ${fn}() {\n  \n}`,
+        typescript: parsed.starterCode?.typescript || `function ${fn}(): any {\n  \n}`,
+        python: parsed.starterCode?.python || `class Solution:\n    def ${fn}(self):\n        pass`,
+        java: parsed.starterCode?.java || `class Solution {\n    public void ${fn}() {\n    }\n}`,
+        cpp: parsed.starterCode?.cpp || `class Solution {\npublic:\n    void ${fn}() {\n    }\n};`,
+      },
+    };
+  },
+
+  /**
+   * Evaluates a user's code submission against problem requirements & examples.
+   */
+  evaluateCodingSolution: async (
+    problem: LeetCodeProblem,
+    language: CodingLanguage,
+    code: string,
+    localRunSummary?: string
+  ): Promise<{
+    passed: boolean;
+    score: number;
+    timeComplexity: string;
+    spaceComplexity: string;
+    testOutcomes: { caseName: string; passed: boolean; details: string }[];
+    feedback: string;
+    optimalApproach: string;
+  }> => {
+    const raw = await callGroqChat(
+      [
+        {
+          role: 'system',
+          content: `You are a Principal Software Engineer grading a live technical coding interview submission.
+Analyze syntax, correctness against examples and edge cases, time complexity, and space complexity.
+Return ONLY valid JSON:
+{
+  "passed": true,
+  "score": 88,
+  "timeComplexity": "O(n)",
+  "spaceComplexity": "O(n)",
+  "testOutcomes": [
+    { "caseName": "Example 1", "passed": true, "details": "Returns expected output [0, 1]" }
+  ],
+  "feedback": "Concise review of correctness, edge cases, and code clarity.",
+  "optimalApproach": "Brief explanation of the optimal algorithm and complexity."
+}`,
+        },
+        {
+          role: 'user',
+          content: `Problem: ${problem.title} (${problem.difficulty})
+Description: ${problem.description}
+Examples: ${JSON.stringify(problem.examples)}
+Constraints: ${problem.constraints.join('; ')}
+Language: ${language}
+${localRunSummary ? `In-browser JS test runner output:\n${localRunSummary}\n` : ''}
+Candidate Code:
+\`\`\`${language}
+${code}
+\`\`\``,
+        },
+      ],
+      true,
+      undefined,
+      'coding_evaluation',
+      2500
+    );
+
+    const parsed = JSON.parse(raw);
+    return {
+      passed: Boolean(parsed.passed),
+      score: Math.min(100, Math.max(0, Number(parsed.score) || 0)),
+      timeComplexity: parsed.timeComplexity || 'Unknown',
+      spaceComplexity: parsed.spaceComplexity || 'Unknown',
+      testOutcomes: Array.isArray(parsed.testOutcomes) ? parsed.testOutcomes : [],
+      feedback: parsed.feedback || 'Code evaluated.',
+      optimalApproach: parsed.optimalApproach || 'Consider hash map, two pointers, or DP optimizations.',
+    };
+  },
+
+  /**
+   * Analyzes a GitHub repo summary / README / txt / md project description
+   * and produces a concise brief + 5 tailored interviewer questions.
+   */
+  analyzeProjectInput: async (
+    projectContent: string,
+    sourceLabel: string
+  ): Promise<{
+    projectName: string;
+    techStack: string[];
+    summary: string;
+    questions: string[];
+  }> => {
+    const raw = await callGroqChat(
+      [
+        {
+          role: 'system',
+          content: `You are a Senior Engineering Interviewer preparing to interview a candidate on one of their software projects.
+Read the project documentation/repo context and extract:
+1. Project name
+2. Core tech stack
+3. Concise 2-3 sentence summary of what the project does & its architecture
+4. Exactly 5 realistic, progressively deeper interview questions to help the candidate practice explaining and defending this project:
+   - Q1: Elevator pitch & overall architecture
+   - Q2: Key technical design or database/API choice
+   - Q3: Deep dive into a core feature or algorithm in the project
+   - Q4: Hardest bug, edge case, or performance bottleneck
+   - Q5: Scalability, testing, or future improvements
+
+Return ONLY valid JSON:
+{
+  "projectName": "Project Name",
+  "techStack": ["React", "Node.js"],
+  "summary": "2-3 sentence overview",
+  "questions": ["Q1...", "Q2...", "Q3...", "Q4...", "Q5..."]
+}`,
+        },
+        {
+          role: 'user',
+          content: `Source: ${sourceLabel}\n\nProject Material:\n${projectContent.slice(0, 10000)}`,
+        },
+      ],
+      true,
+      undefined,
+      'project_analysis',
+      2048
+    );
+
+    const parsed = JSON.parse(raw);
+    return {
+      projectName: parsed.projectName || sourceLabel || 'Your Project',
+      techStack: Array.isArray(parsed.techStack) ? parsed.techStack : [],
+      summary: parsed.summary || 'Project analyzed and ready for Q&A practice.',
+      questions:
+        Array.isArray(parsed.questions) && parsed.questions.length > 0
+          ? parsed.questions.slice(0, 5)
+          : [
+              'Give me a 60-second overview of this project and the problem it solves.',
+              'Walk me through the architecture and why you chose this tech stack.',
+              'What was the trickiest technical challenge or bug you solved here?',
+              'How did you handle edge cases, errors, or data persistence?',
+              'If traffic grew 100x tomorrow, what would break first and how would you scale it?',
+            ],
+    };
+  },
+
+  /**
+   * Grades a candidate's explanation of their project and coaches them on how to say it better.
+   */
+  evaluateProjectAnswer: async (
+    projectName: string,
+    projectSummary: string,
+    question: string,
+    answer: string
+  ): Promise<{
+    marks: number;
+    strengths: string;
+    gaps: string;
+    betterAnswer: string;
+  }> => {
+    const raw = await callGroqChat(
+      [
+        {
+          role: 'system',
+          content: `You are an interview coach grading how well a candidate explains their own project.
+Score their answer from 0 to 10 (integer) based on clarity, technical specificity, ownership ("I built..." vs vague claims), and trade-off reasoning.
+Return ONLY valid JSON:
+{
+  "marks": 8,
+  "strengths": "What they explained clearly",
+  "gaps": "Specific technical detail, metric, or trade-off they missed",
+  "betterAnswer": "A crisp 3-4 sentence model spoken answer they can learn from"
+}`,
+        },
+        {
+          role: 'user',
+          content: `Project: ${projectName}
+Context: ${projectSummary}
+Interviewer Question: ${question}
+Candidate Answer: ${answer || '(No answer provided)'}`,
+        },
+      ],
+      true,
+      undefined,
+      'project_evaluation',
+      1500
+    );
+
+    const parsed = JSON.parse(raw);
+    return {
+      marks: Math.min(10, Math.max(0, Math.round(Number(parsed.marks) || 0))),
+      strengths: parsed.strengths || 'Clear high-level explanation.',
+      gaps: parsed.gaps || 'Add concrete architecture details, metrics, and trade-offs.',
+      betterAnswer: parsed.betterAnswer || 'Structure your answer around problem, architecture choice, implementation detail, and measurable outcome.',
+    };
   },
 };

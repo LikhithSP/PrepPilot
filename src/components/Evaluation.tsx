@@ -180,7 +180,9 @@ export const Evaluation: React.FC<EvaluationProps> = ({
               {interview.interview_style === 'gd'
                 ? 'Group Discussion 5-Minute Criteria Breakdown'
                 : interview.interview_style === 'managerial'
-                ? 'Leadership & Architectural Trade-offs Breakdown'
+                ? 'Managerial & Architecture Trade-offs Breakdown'
+                : interview.interview_style === 'leadership'
+                ? 'Leadership, Ownership & Influence Breakdown'
                 : interview.interview_style === 'hr'
                 ? 'Behavioral & Cultural Fit Breakdown'
                 : 'PrepPilot Technical Competencies Breakdown'}
@@ -226,7 +228,7 @@ export const Evaluation: React.FC<EvaluationProps> = ({
                   </div>
                   <div className="w-full h-1.5 bg-theme-surface-alt rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-google-blue transition-all duration-300"
+                      className="h-full bg-blue-600 dark:bg-blue-500 transition-all duration-300"
                       style={{ width: `${crit.score}%` }}
                     />
                   </div>
