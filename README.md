@@ -86,7 +86,7 @@ An end-to-end, AI-powered engineering interview preparation studio. PrepPilot pa
 
 ## ⏱️ Voice-to-LLM Latency & Hesitation Instrumentation
 
-PrepPilot includes built-in client-side timing instrumentation (`performance.now()`) across both the Groq API layer (`src/services/groq.ts`) and the voice interview room (`src/components/MockInterview.tsx`):
+PrepPilot includes built-in client-side timing instrumentation (`performance.now()`) across both the Groq API layer (`src/services/groq.ts`) and the voice interview room (`src/pages/MockInterview.tsx`):
 
 - **Per-API-Call Groq Metrics (`GroqCallMetric`)**: Tracks `operation`, winning `model`, `durationMs`, and `timestamp` across the latest 50 calls (`getLastGroqMetric`, `getGroqMetricsHistory`).
 - **Per-Turn End-to-End Metrics (`TurnLatencyMetric`)**:
@@ -167,7 +167,7 @@ VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 ├── .github/workflows/
 │   └── ci.yml                           # GitHub Actions CI (lint & production build)
 ├── docs/
-│   ├── assets/                          # Archived legacy preview screenshots
+│   ├── assets/                          # Archived screenshots & visual references
 │   └── previews/
 │       ├── 1-resume-upload.png          # Resume upload & onboarding screen
 │       ├── 2-dashboard.jpg              # Practice rounds hub & hero banner
@@ -175,23 +175,22 @@ VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 │       ├── 4-technical-coding.png       # Round 2: LeetCode coding IDE
 │       └── 5-voice-interview.png        # Live full-duplex voice interview room
 ├── public/
-│   ├── favicon.svg
-│   └── icons.svg
+│   └── favicon.svg                      # PrepPilot app icon
 ├── src/
 │   ├── assets/
 │   │   └── interview-illustration.png   # Hero banner illustration
-│   ├── data/
-│   │   ├── oaFallbackBank.ts            # 40-question OA fallback MCQ bank (7 topics)
-│   │   └── leetcodeProblems.ts          # 18 Easy/Medium/Hard LeetCode problems + JS tests
 │   ├── components/
+│   │   └── SettingsModal.tsx            # Theme & Groq API key modal
+│   ├── pages/
 │   │   ├── Dashboard.tsx                # Greeting header, 4 round cards, grouped skills & critique, history
 │   │   ├── OnlineAssessment.tsx         # 40-MCQ timed exam, 1-40 palette, topic breakdown & review
 │   │   ├── TechnicalCodingRound.tsx     # Split-pane LeetCode IDE, 5 languages, JS runner & AI grader
 │   │   ├── ProjectCoach.tsx             # GitHub/TXT/MD project ingestion & graded Q&A coach
 │   │   ├── MockInterview.tsx            # Full-duplex voice room, animated avatar, hesitation & latency
-│   │   ├── Evaluation.tsx               # Hiring dossier scorecard, criteria breakdown & TXT export
-│   │   ├── SettingsModal.tsx            # Theme & Groq API key modal
-│   │   └── InterviewSetupModal.tsx      # Legacy 3-step interview setup modal
+│   │   └── Evaluation.tsx               # Hiring dossier scorecard, criteria breakdown & TXT export
+│   ├── data/
+│   │   ├── oaFallbackBank.ts            # 40-question OA fallback MCQ bank (7 topics)
+│   │   └── leetcodeProblems.ts          # 18 Easy/Medium/Hard LeetCode problems + JS tests
 │   ├── services/
 │   │   ├── groq.ts                      # Groq API client, model fallback, prompts & call metrics
 │   │   └── supabase.ts                  # Hybrid Supabase / LocalStorage data layer

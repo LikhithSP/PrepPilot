@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
-import { Dashboard } from './components/Dashboard';
-import { MockInterview } from './components/MockInterview';
-import { Evaluation } from './components/Evaluation';
-import { OnlineAssessment } from './components/OnlineAssessment';
-import { TechnicalCodingRound } from './components/TechnicalCodingRound';
-import { ProjectCoach } from './components/ProjectCoach';
+import { Dashboard } from './pages/Dashboard';
+import { MockInterview } from './pages/MockInterview';
+import { Evaluation } from './pages/Evaluation';
+import { OnlineAssessment } from './pages/OnlineAssessment';
+import { TechnicalCodingRound } from './pages/TechnicalCodingRound';
+import { ProjectCoach } from './pages/ProjectCoach';
 import { SettingsModal } from './components/SettingsModal';
 import { db, type Profile } from './services/supabase';
 import { Settings, Sun, Moon, Compass } from 'lucide-react';
